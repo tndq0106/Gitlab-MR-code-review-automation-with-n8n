@@ -1,0 +1,295 @@
+{
+  "name": "Gitlab Code Review -v2",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "=http://172.18.58.239:8088/api/v4/projects/{{ $json.body.project.id }}/merge_requests/{{ $json.body.object_attributes.iid }}/diffs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        96,
+        80
+      ],
+      "id": "b6e441df-a004-4d61-b897-bd65487a474d",
+      "name": "Get File Changes",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DBIxfZw9AakN7NfL",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const instructions = `\n- Check for security vulnerabilities.\n- Ensure naming conventions are followed.\n- Check for potential logic errors or typos.\n`;\n\nfor (const item of $input.all()) {\n  const file = item.json;\n\n  // Sửa tên biến từ filename -> new_path và patch -> diff\n  const reviewPrompt = `\nYou are a senior software engineer reviewing a merge request. \n\n${instructions}\n\nBelow is the diff for the file: ${file.new_path}\n\nPatch:\n\\`\\`\\`diff\n${file.diff}\n\\`\\`\\`\n\nPlease provide a code review.\nFORMAT: JSON\n{\n  \"body\": \"nội dung nhận xét ở đây\",\n  \"path\": \"${file.new_path}\"\n}\n`;\n\n  item.json.reviewPrompt = reviewPrompt;\n}\n\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        80
+      ],
+      "id": "06fce4a6-3418-4349-9432-509d7c10160c",
+      "name": "Add review prompt"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Lấy dữ liệu từ AI Agent\nconst item = $input.first().json;\nlet finalReviewText = \"\";\nlet raw = item.output || \"\";\n\ntry {\n  // Dọn dẹp Markdown nếu có\n  let cleanRaw = raw.replace(/```json/g, \"\").replace(/```/g, \"\").trim();\n  const parsed = JSON.parse(cleanRaw);\n  finalReviewText = parsed.body || cleanRaw;\n} catch (e) {\n  finalReviewText = raw;\n}\n\n// 2. Lấy dữ liệu từ GitLab Trigger1 (Sửa tên ở đây)\nlet triggerData = {};\ntry {\n  // Phải khớp chính xác tên node là \"GitLab Trigger1\"\n  triggerData = $(\"GitLab Trigger1\").item.json;\n} catch (e) {\n  console.log(\"Không tìm thấy dữ liệu từ GitLab Trigger1\");\n}\n\n// 3. Trích xuất ID từ body của Webhook\n// Lưu ý: Dữ liệu Webhook thường nằm trong mục body\nconst body = triggerData.body || {};\n\nconst project_id = body.project_id || \n                   (body.project ? body.project.id : 0);\n\nconst mr_iid = (body.object_attributes ? body.object_attributes.iid : 0) || \n               (body.merge_request ? body.merge_request.iid : 0);\n\n// 4. Trả về kết quả\nreturn [{\n  json: {\n    review_comment: finalReviewText,\n    project_id: project_id,\n    mr_iid: mr_iid\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        80
+      ],
+      "id": "57efc243-e806-44a7-b3b3-dad9f58637c2",
+      "name": "Code"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://172.18.58.239:8088/api/v4/projects/{{ $json.project_id }}/merge_requests/{{ $json.mr_iid }}/notes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "body",
+              "value": "=This is a review code from n8n Gitlab bot: {{ $json.review_comment }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        80
+      ],
+      "id": "b8c13817-eb8e-4e34-8f55-f8acf57cc6b9",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DBIxfZw9AakN7NfL",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "owner": "n8n-test",
+        "repository": "=n8n-test-v2",
+        "events": [
+          "merge_requests"
+        ]
+      },
+      "type": "n8n-nodes-base.gitlabTrigger",
+      "typeVersion": 1,
+      "position": [
+        -336,
+        -144
+      ],
+      "id": "c1859dac-cda5-46f1-8036-0833e78d1802",
+      "name": "GitLab Trigger",
+      "webhookId": "fe5a3d82-0630-434d-bf91-dc21bfcbadc9",
+      "credentials": {
+        "gitlabOAuth2Api": {
+          "id": "FE2BpYuTE5SGsTtR",
+          "name": "GitLab account 2"
+        }
+      },
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "llama3.2:latest",
+          "mode": "list",
+          "cachedResultName": "llama3.2:latest"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "={{ $json.reviewPrompt }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        1056,
+        336
+      ],
+      "id": "7c133715-09b8-4b1e-a8cb-31299b671c52",
+      "name": "Message a model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "gA0Cp6xUGNAUUnJx",
+          "name": "Ollama account 2"
+        }
+      },
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.reviewPrompt }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        544,
+        80
+      ],
+      "id": "07b82144-2ea3-490e-aa3d-00555aa96276",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": "llama3.2:latest",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        416,
+        288
+      ],
+      "id": "631ae92b-9ea4-4de5-9208-ef504f67efc3",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "gA0Cp6xUGNAUUnJx",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "owner": "n8n-test",
+        "repository": "n8n-test-v2",
+        "events": [
+          "merge_requests"
+        ]
+      },
+      "type": "n8n-nodes-base.gitlabTrigger",
+      "typeVersion": 1,
+      "position": [
+        -128,
+        80
+      ],
+      "id": "305ec59f-780d-47e9-ac1d-3f64898f7a2e",
+      "name": "GitLab Trigger1",
+      "webhookId": "106da1de-4239-45b6-9860-29c99c679006",
+      "credentials": {
+        "gitlabOAuth2Api": {
+          "id": "FE2BpYuTE5SGsTtR",
+          "name": "GitLab account 2"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Get File Changes": {
+      "main": [
+        [
+          {
+            "node": "Add review prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add review prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GitLab Trigger": {
+      "main": [
+        []
+      ]
+    },
+    "Message a model": {
+      "main": [
+        []
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GitLab Trigger1": {
+      "main": [
+        [
+          {
+            "node": "Get File Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "b80136a7-d54d-4f97-aa1a-de4a4a4b645a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d9812992bb108fa0358de7232c59e50bd3aee2e4de8eb63ef7e6ff9f9ae6c3f5"
+  },
+  "id": "qoNu22ByAGSSatkP",
+  "tags": []
+}
